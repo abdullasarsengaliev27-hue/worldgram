@@ -1,60 +1,78 @@
 export const BACKGROUNDS = {
   default: {
-    colors: ['#07070F', '#0D0D1A'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#111120',
+    name: 'Worldgram', emoji: '🌌',
+    colors: ['#07070F', '#12122A', '#1E1E45'],
+    bubbleMe: '#6C63FF', bubbleThem: '#1A1A2E',
   },
   purple_rain: {
-    colors: ['#1a0533', '#2D1B69'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#2D1B69',
+    name: 'Purple Rain', emoji: '💜',
+    colors: ['#1A0533', '#4B1D8F', '#7B2FF7'],
+    bubbleMe: '#9D4EDD', bubbleThem: '#2D1B69',
   },
   midnight: {
-    colors: ['#0f0c29', '#302b63'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#302b63',
+    name: 'Midnight', emoji: '🌙',
+    colors: ['#050816', '#14246B', '#2F56C9'],
+    bubbleMe: '#4C6FFF', bubbleThem: '#16224F',
   },
   ocean: {
-    colors: ['#0052D4', '#4364F7'],
-    bubbleMe: '#6FB1FC',
-    bubbleThem: '#0052D4',
+    name: 'Ocean', emoji: '🌊',
+    colors: ['#021B3A', '#0369A1', '#38BDF8'],
+    bubbleMe: '#0EA5E9', bubbleThem: '#0B3550',
   },
   forest: {
-    colors: ['#0f3443', '#34e89e'],
-    bubbleMe: '#34e89e',
-    bubbleThem: '#0f3443',
+    name: 'Forest', emoji: '🌿',
+    colors: ['#03170C', '#0B5D33', '#2FBF71'],
+    bubbleMe: '#16A34A', bubbleThem: '#0B3D24',
   },
   sunset: {
-    colors: ['#FF512F', '#DD2476'],
-    bubbleMe: '#FF512F',
-    bubbleThem: '#8B0000',
+    name: 'Sunset', emoji: '🌅',
+    colors: ['#2B0A3D', '#B4195A', '#FF7A45'],
+    bubbleMe: '#F97316', bubbleThem: '#5A1236',
   },
   aurora: {
-    colors: ['#000428', '#004e92'],
-    bubbleMe: '#00c6ff',
-    bubbleThem: '#004e92',
+    name: 'Aurora', emoji: '✨',
+    colors: ['#001219', '#005F73', '#94D2BD'],
+    bubbleMe: '#0A9396', bubbleThem: '#073B44',
   },
   rose: {
-    colors: ['#1a1a2e', '#16213e'],
-    bubbleMe: '#e94560',
-    bubbleThem: '#16213e',
+    name: 'Rose', emoji: '🌹',
+    colors: ['#2A0A1A', '#8E1B4A', '#E94560'],
+    bubbleMe: '#E94560', bubbleThem: '#4A1230',
+  },
+  graphite: {
+    name: 'Graphite', emoji: '🖤',
+    colors: ['#0B0B0B', '#1A1A1A', '#2E2E2E'],
+    bubbleMe: '#6C63FF', bubbleThem: '#262626',
   },
   galaxy: {
-    colors: ['#0d0d2b', '#1a1a4e'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#1a1a4e',
+    name: 'Galaxy', emoji: '🌠',
+    colors: ['#05001A', '#1A0B5C', '#5B2A9D'],
+    bubbleMe: '#7C5CFF', bubbleThem: '#1F1050',
   },
   neon: {
-    colors: ['#0a0a0a', '#1a0a2e'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#1a0a2e',
+    name: 'Neon City', emoji: '🌆',
+    colors: ['#000000', '#1A0033', '#C2009E'],
+    bubbleMe: '#E500B8', bubbleThem: '#2A0A3F',
   },
   worldgram_branded: {
-    colors: ['#0A0A0F', '#1A1A2E'],
-    bubbleMe: '#6C63FF',
-    bubbleThem: '#1A1A2E',
-    branded: true,
+    name: 'Worldgram', emoji: '🌍', branded: true,
+    colors: ['#07070F', '#1A1A2E', '#3B3480'],
+    bubbleMe: '#6C63FF', bubbleThem: '#1A1A2E',
   },
 };
 
-export const getBackground = (id) => BACKGROUNDS[id] || BACKGROUNDS.default;
+// Своё фото: цвета нужны только как запасной вариант
+export const PHOTO_BACKGROUND = {
+  name: 'Своё фото', emoji: '🖼',
+  colors: ['#07070F', '#12122A', '#1E1E45'],
+  bubbleMe: '#6C63FF', bubbleThem: 'rgba(20,20,35,0.88)',
+};
+
+export const getBackground = (id) => {
+  if (id === 'photo') return PHOTO_BACKGROUND;
+  return BACKGROUNDS[id] || BACKGROUNDS.default;
+};
+
+export const BACKGROUND_LIST = Object.entries(BACKGROUNDS).map(
+  ([id, value]) => ({ id, ...value })
+);

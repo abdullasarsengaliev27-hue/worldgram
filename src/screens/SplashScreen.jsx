@@ -3,15 +3,17 @@ import { View, Text, StyleSheet, Animated, Dimensions } from 'react-native';
 import { supabase } from '../lib/supabase';
 
 const { width } = Dimensions.get('window');
+const MIN_SPLASH_MS = 1500;
 
 export default function SplashScreen({ navigation }) {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.6)).current;
-  const glowAnim = useRef(new Animated.Value(0)).current;
+  const ringAnim = useRef(new Animated.Value(0)).current;
   const textFade = useRef(new Animated.Value(0)).current;
+  // Ширина не поддерживает нативный драйвер, поэтому отдельное значение
+  const progressAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Запускаем анимацию
     Animated.sequence([
       Animated.parallel([
         Animated.spring(scaleAnim, {
@@ -24,45 +26,65 @@ export default function SplashScreen({ navigation }) {
       Animated.timing(textFade, {
         toValue: 1, duration: 500, useNativeDriver: true,
       }),
-      Animated.timing(glowAnim, {
+      Animated.timing(ringAnim, {
         toValue: 1, duration: 600, useNativeDriver: true,
       }),
     ]).start();
 
-    // Проверяем сессию
+    Animated.timing(progressAnim, {
+      toValue: 1,
+      duration: MIN_SPLASH_MS,
+      useNativeDriver: false,
+    }).start();
+
     checkSession();
   }, []);
 
   const checkSession = async () => {
-    try {
-      // Ждём немного чтобы анимация успела запуститься
-      await new Promise(resolve => setTimeout(resolve, 1500));
+    const startedAt = Date.now();
+    let target = 'Onboarding';
 
+    try {
       const { data: { session } } = await supabase.auth.getSession();
 
       if (session?.user) {
-        // Сессия есть — сразу на главный экран
-        navigation.replace('Main');
-      } else {
-        // Нет сессии — на онбординг
-        navigation.replace('Onboarding');
+        const { error } = await supabase.auth.getUser();
+        if (error && (error.status === 401 || error.status === 403)) {
+          // Сессия есть на телефоне, но сервер её не признаёт (например, аккаунт удалён)
+          await supabase.auth.signOut({ scope: 'local' });
+        } else {
+          target = 'Main';
+        }
       }
-    } catch (error) {
-      // Ошибка — на онбординг
-      navigation.replace('Onboarding');
+    } catch (e) {
+      // Нет сети или другая ошибка: если сессия сохранена, пускаем внутрь
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) target = 'Main';
+      } catch (err) { }
     }
+
+    const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - startedAt));
+    setTimeout(() => navigation.replace(target), wait);
   };
+
+  const barWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
 
   return (
     <View style={styles.container}>
       <View style={styles.bgCircle1} />
       <View style={styles.bgCircle2} />
 
-      <Animated.View style={[styles.logoContainer, {
-        opacity: fadeAnim,
-        transform: [{ scale: scaleAnim }]
-      }]}>
-        <Animated.View style={[styles.logoRing, { opacity: glowAnim }]} />
+      <Animated.View
+        style={[
+          styles.logoContainer,
+          { opacity: fadeAnim, transform: [{ scale: scaleAnim }] },
+        ]}
+      >
+        <Animated.View style={[styles.logoRing, { opacity: ringAnim }]} />
         <View style={styles.logoCircle}>
           <Text style={styles.logoText}>W</Text>
         </View>
@@ -75,11 +97,7 @@ export default function SplashScreen({ navigation }) {
 
       <Animated.View style={[styles.loadingContainer, { opacity: textFade }]}>
         <View style={styles.loadingBar}>
-          <Animated.View style={[styles.loadingFill, {
-            width: glowAnim.interpolate({
-              inputRange: [0, 1], outputRange: ['0%', '100%']
-            })
-          }]} />
+          <Animated.View style={[styles.loadingFill, { width: barWidth }]} />
         </View>
         <Text style={styles.loadingText}>Загрузка...</Text>
       </Animated.View>
@@ -136,5 +154,5 @@ const styles = StyleSheet.create({
   loadingFill: {
     height: '100%', backgroundColor: '#6C63FF', borderRadius: 2,
   },
-  loadingText: { color: '#333', fontSize: 12 },
+  loadingText: { color: '#555', fontSize: 12 },
 });

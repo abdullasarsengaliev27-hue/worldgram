@@ -6,18 +6,14 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#07070F"
-    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.teamogo.worldgram",
       "infoPlist": {
-        "NSCameraUsageDescription": "Worldgram использует камеру для видеозвонков",
-        "NSMicrophoneUsageDescription": "Worldgram использует микрофон для звонков",
-        "NSPhotoLibraryUsageDescription": "Worldgram использует галерею для отправки фото",
+        "NSCameraUsageDescription": "Worldgram использует камеру для видеозвонков и для фото, которые ты отправляешь в чатах",
+        "NSMicrophoneUsageDescription": "Worldgram использует микрофон для голосовых и видеозвонков",
+        "NSPhotoLibraryUsageDescription": "Worldgram использует галерею, чтобы ты мог отправлять фото и выбрать фото профиля",
+        "NSLocationWhenInUseUsageDescription": "Worldgram показывает твоё местоположение на карте друзей, только если ты сам включил эту функцию",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -41,7 +37,19 @@
           }
         }
       ],
-      "expo-notifications"
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07070F",
+          "image": "./assets/icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-notifications",
+      "expo-status-bar",
+      "expo-font",
+      "expo-image"
     ],
     "extra": {
       "eas": {
