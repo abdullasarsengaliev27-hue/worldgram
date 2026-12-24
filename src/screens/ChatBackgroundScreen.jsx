@@ -83,26 +83,20 @@ export default function ChatBackgroundScreen({ route, navigation }) {
 
     setSaving(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Нужно войти в аккаунт');
+      const bgValue = selected;
+      const urlValue = selected === 'photo' ? photoUrl : null;
 
-      const patch = selected === 'photo'
-        ? { chat_background: 'photo', chat_background_url: photoUrl }
-        : { chat_background: selected, chat_background_url: null };
-
-      const { data, error } = await supabase
-        .from('chat_members')
-        .update(patch)
-        .eq('chat_id', chatId)
-        .eq('user_id', user.id)
-        .select('chat_id');
+      const { data, error } = await supabase.rpc('set_chat_background', {
+        cid: chatId,
+        bg: bgValue,
+        bg_url: urlValue,
+      });
 
       if (error) throw error;
-      if (!data || data.length === 0) {
-        throw new Error('База не приняла изменение (0 строк обновлено)');
-      }
+      if (data === -1) throw new Error('Ты не участник этого чата');
+      if (!data || data < 1) throw new Error('Фон не удалось обновить');
 
-      setCachedBackground(chatId, { id: patch.chat_background, url: patch.chat_background_url });
+      setCachedBackground(chatId, { id: bgValue, url: urlValue });
       navigation.goBack();
     } catch (e) {
       Alert.alert('Фон не сохранился', e?.message || 'Неизвестная ошибка');
@@ -131,7 +125,6 @@ export default function ChatBackgroundScreen({ route, navigation }) {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        {/* Предпросмотр */}
         <Text style={styles.label}>Так будет выглядеть чат</Text>
         <View style={styles.preview}>
           <ChatBackground id={selected} url={photoUrl} />
@@ -148,10 +141,8 @@ export default function ChatBackgroundScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* Темы */}
         <Text style={styles.label}>Темы</Text>
         <View style={styles.grid}>
-          {/* Своё фото */}
           <TouchableOpacity
             style={[styles.tile, selected === 'photo' && styles.tileSelected]}
             onPress={pickPhoto}

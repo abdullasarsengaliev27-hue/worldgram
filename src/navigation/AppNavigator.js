@@ -32,6 +32,8 @@ import BlockedUsersScreen from '../screens/BlockedUsersScreen';
 import SearchUsersScreen from '../screens/SearchUsersScreen';
 import ChannelsScreen from '../screens/ChannelsScreen';
 import ChannelDetailScreen from '../screens/ChannelDetailScreen';
+import ChannelSettingsScreen from '../screens/ChannelSettingsScreen';
+import PostCommentsScreen from '../screens/PostCommentsScreen';
 import ReportScreen from '../screens/ReportScreen';
 import DeleteAccountScreen from '../screens/DeleteAccountScreen';
 
@@ -129,6 +131,8 @@ export default function AppNavigator() {
         <Stack.Screen name="BlockedUsers" component={BlockedUsersScreen} />
         <Stack.Screen name="SearchUsers" component={SearchUsersScreen} />
         <Stack.Screen name="ChannelDetail" component={ChannelDetailScreen} />
+        <Stack.Screen name="ChannelSettings" component={ChannelSettingsScreen} />
+        <Stack.Screen name="PostComments" component={PostCommentsScreen} />
         <Stack.Screen name="Report" component={ReportScreen} />
         <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
       </Stack.Navigator>

@@ -251,12 +251,23 @@ export default function HomeScreen({ navigation }) {
   }, [navigation]);
 
   const toggleArchive = async (c) => {
-    const { error } = await supabase
-      .from('chat_members')
-      .update({ is_archived: !c.is_archived })
-      .eq('chat_id', c.chat_id)
-      .eq('user_id', myIdRef.current);
-    if (error) Alert.alert('Ошибка', 'Не удалось изменить архив');
+    const next = !c.is_archived;
+    const { data, error } = await supabase.rpc('set_chat_archived', {
+      cid: c.chat_id,
+      archived: next,
+    });
+
+    if (error || !data || data < 1) {
+      const reason = error?.message
+        || (data === -1 ? 'Ты не участник этого чата' : 'Архив не изменился');
+      Alert.alert('Не удалось', reason);
+      return;
+    }
+
+    // Список обновляем сразу, не дожидаясь базы
+    setChats((prev) =>
+      prev.map((x) => (x.chat_id === c.chat_id ? { ...x, is_archived: next } : x))
+    );
     loadChats();
   };
 

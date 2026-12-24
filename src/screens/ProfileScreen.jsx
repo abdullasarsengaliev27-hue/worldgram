@@ -1,39 +1,102 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity,
-  ActivityIndicator, Alert, ScrollView, Image
+  View, Text, StyleSheet, TouchableOpacity, ScrollView,
+  ActivityIndicator, Alert, RefreshControl, Share, StatusBar
 } from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { setOffline, stopPresence } from '../lib/presence';
 
-export default function ProfileScreen({ navigation }) {
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+const withAlpha = (hex, alpha) => {
+  if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+    return hex + Math.round(alpha * 255).toString(16).padStart(2, '0');
+  }
+  return `rgba(108,99,255,${alpha})`;
+};
 
-  useEffect(() => {
-    fetchProfile();
-    const unsub = navigation.addListener('focus', fetchProfile);
-    return unsub;
+const TILES = [
+  { icon: 'bookmark', label: 'Избранное', screen: 'SavedMessages', color: '#FF9F43' },
+  { icon: 'call', label: 'Звонки', screen: 'CallSummaries', color: '#6C63FF' },
+  { icon: 'trophy', label: 'Награды', screen: 'Achievements', color: '#FFC107' },
+  { icon: 'language', label: 'Перевод', screen: 'Translate', color: '#00D2D3' },
+];
+
+const SECTIONS = [
+  {
+    title: 'Аккаунт',
+    items: [
+      { icon: 'create-outline', label: 'Редактировать профиль', sub: 'Фото, имя, @username, о себе', screen: 'EditProfile', color: '#6C63FF' },
+      { icon: 'shield-checkmark-outline', label: 'Приватность и безопасность', sub: 'Кто видит тебя, пароль', screen: 'Settings', color: '#4CAF50' },
+      { icon: 'ban-outline', label: 'Заблокированные', sub: 'Список блокировок', screen: 'BlockedUsers', color: '#FF4444' },
+    ],
+  },
+  {
+    title: 'Поддержка',
+    items: [
+      { icon: 'help-circle-outline', label: 'Помощь', sub: 'Вопросы и связь с поддержкой', screen: 'Help', color: '#A29BFE' },
+      { icon: 'lock-closed-outline', label: 'Конфиденциальность', sub: 'Политика данных', screen: 'Privacy', color: '#00D2D3' },
+      { icon: 'reader-outline', label: 'Условия использования', sub: 'Правила сервиса', screen: 'Terms', color: '#FF9F43' },
+    ],
+  },
+];
+
+export default function ProfileScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
+  const [profile, setProfile] = useState(null);
+  const [email, setEmail] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    setEmail(user.email || '');
+
+    const { data, error: err } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    setError(err ? (err.message || 'Не удалось загрузить профиль') : null);
+    setProfile({
+      ...(data || {}),
+      id: user.id,
+      full_name: data?.full_name || user.user_metadata?.full_name || 'Пользователь',
+    });
+    setLoading(false);
   }, []);
 
-  const fetchProfile = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const { data } = await supabase
-        .from('profiles').select('*').eq('id', user.id).single();
-      if (data) {
-        setProfile({
-          ...data,
-          full_name: data.full_name || user.user_metadata?.full_name || 'Пользователь',
-        });
-      }
-    }
-    setLoading(false);
+  useEffect(() => {
+    load();
+    const unsub = navigation.addListener('focus', load);
+    return unsub;
+  }, [navigation, load]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  const shareProfile = async () => {
+    const message = profile?.custom_username
+      ? `Я в Worldgram, найди меня: @${profile.custom_username}`
+      : 'Я в Worldgram. Присоединяйся!';
+    try {
+      await Share.share({ message });
+    } catch (e) { }
   };
 
   const handleLogout = () => {
-    Alert.alert('Выход', 'Ты уверен?', [
+    Alert.alert('Выйти из аккаунта?', '', [
       { text: 'Отмена', style: 'cancel' },
       {
         text: 'Выйти', style: 'destructive',
@@ -48,208 +111,266 @@ export default function ProfileScreen({ navigation }) {
           await supabase.auth.signOut();
           const root = navigation.getParent() || navigation;
           root.reset({ index: 0, routes: [{ name: 'Login' }] });
-        }
-      }
+        },
+      },
     ]);
   };
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={styles.loading}>
         <ActivityIndicator size="large" color="#6C63FF" />
       </View>
     );
   }
 
-  const displayName = profile?.full_name || 'Пользователь';
-  const avatarColor = profile?.avatar_color || '#6C63FF';
-  const avatarEmoji = profile?.avatar_emoji || '😊';
-
-  const menuItems = [
-    { icon: 'trophy', label: 'Достижения', sub: 'Твои награды и очки', screen: 'Achievements', color: '#FFC107' },
-    { icon: 'document-text', label: 'Резюме звонков', sub: 'История и заметки', screen: 'CallSummaries', color: '#6C63FF' },
-    { icon: 'language', label: 'Переводчик', sub: 'Перевод текста и голос', screen: 'Translate', color: '#00D2D3' },
-    { icon: 'bookmark', label: 'Избранное', sub: 'Заметки и сохранённое', screen: 'SavedMessages', color: '#FF9F43' },
-    { icon: 'ban', label: 'Заблокированные', sub: 'Управление блокировками', screen: 'BlockedUsers', color: '#FF4444' },
-    { icon: 'settings', label: 'Настройки', sub: 'Профиль и безопасность', screen: 'Settings', color: '#888' },
-    { icon: 'help-circle', label: 'Помощь', sub: 'Вопросы и поддержка', screen: 'Help', color: '#A29BFE' },
-    { icon: 'lock-closed', label: 'Конфиденциальность', sub: 'Политика данных', screen: 'Privacy', color: '#4CAF50' },
-    { icon: 'reader', label: 'Условия использования', sub: 'Правила сервиса', screen: 'Terms', color: '#00D2D3' },
-  ];
+  const color = profile?.avatar_color || '#6C63FF';
+  const emoji = profile?.avatar_emoji || '😊';
+  const showPhone = !!profile?.phone_number && profile?.phone_visible;
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Профиль</Text>
-        <TouchableOpacity
-          style={styles.editBtn}
-          onPress={() => navigation.navigate('EditProfile')}
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6C63FF" />
+        }
+      >
+        {/* Обложка */}
+        <LinearGradient
+          colors={[withAlpha(color, 0.6), withAlpha(color, 0.15), '#07070F']}
+          style={[styles.hero, { paddingTop: insets.top + 10 }]}
         >
-          <Ionicons name="create-outline" size={20} color="#6C63FF" />
-        </TouchableOpacity>
-      </View>
+          <View style={styles.heroTop}>
+            <Text style={styles.heroTitle}>Профиль</Text>
+            <TouchableOpacity
+              style={styles.heroBtn}
+              onPress={() => navigation.navigate('Settings')}
+            >
+              <Ionicons name="settings-outline" size={20} color="#fff" />
+            </TouchableOpacity>
+          </View>
 
-      {/* Карточка профиля */}
-      <View style={styles.profileCard}>
-        <TouchableOpacity
-          style={styles.settingsQuickBtn}
-          onPress={() => navigation.navigate('Settings')}
-        >
-          <Ionicons name="settings" size={20} color="#6C63FF" />
-        </TouchableOpacity>
-
-        <View style={styles.avatarContainer}>
-          {profile?.avatar_url ? (
-            <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
-          ) : (
-            <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-              <Text style={styles.avatarEmoji}>{avatarEmoji}</Text>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('EditProfile')}
+            style={[styles.avatarWrap, { shadowColor: color }]}
+          >
+            {profile?.avatar_url ? (
+              <Image
+                source={{ uri: profile.avatar_url }}
+                style={styles.avatar}
+                contentFit="cover"
+                transition={150}
+              />
+            ) : (
+              <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: color }]}>
+                <Text style={styles.avatarEmoji}>{emoji}</Text>
+              </View>
+            )}
+            <View style={styles.cameraBadge}>
+              <Ionicons name="camera" size={15} color="#fff" />
             </View>
+          </TouchableOpacity>
+
+          <Text style={styles.name} numberOfLines={1}>{profile?.full_name}</Text>
+
+          {profile?.custom_username ? (
+            <Text style={styles.username}>@{profile.custom_username}</Text>
+          ) : (
+            <TouchableOpacity onPress={() => navigation.navigate('EditProfile')}>
+              <Text style={styles.addLink}>+ Придумать @username</Text>
+            </TouchableOpacity>
           )}
-          <View style={styles.onlineBadge} />
-        </View>
 
-        <Text style={styles.name}>{displayName}</Text>
+          {profile?.bio ? (
+            <Text style={styles.bio}>{profile.bio}</Text>
+          ) : (
+            <TouchableOpacity onPress={() => navigation.navigate('EditProfile')}>
+              <Text style={styles.addLink}>+ Рассказать о себе</Text>
+            </TouchableOpacity>
+          )}
 
-        {profile?.custom_username ? (
-          <Text style={styles.username}>@{profile.custom_username}</Text>
-        ) : (
-          <TouchableOpacity onPress={() => navigation.navigate('Settings')}>
-            <Text style={styles.addLink}>+ Задать @username</Text>
-          </TouchableOpacity>
-        )}
+          {showPhone ? (
+            <View style={styles.phoneRow}>
+              <Ionicons name="call-outline" size={14} color="#A29BFE" />
+              <Text style={styles.phoneText}>{profile.phone_number}</Text>
+            </View>
+          ) : null}
 
-        {profile?.bio ? (
-          <Text style={styles.bio}>{profile.bio}</Text>
-        ) : (
-          <TouchableOpacity onPress={() => navigation.navigate('Settings')}>
-            <Text style={styles.addLink}>+ Добавить о себе</Text>
-          </TouchableOpacity>
-        )}
+          <View style={styles.heroActions}>
+            <TouchableOpacity
+              style={styles.primaryAction}
+              onPress={() => navigation.navigate('EditProfile')}
+            >
+              <Ionicons name="create-outline" size={18} color="#fff" />
+              <Text style={styles.primaryActionText}>Изменить</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.secondaryAction} onPress={shareProfile}>
+              <Ionicons name="share-outline" size={18} color="#fff" />
+              <Text style={styles.primaryActionText}>Поделиться</Text>
+            </TouchableOpacity>
+          </View>
+        </LinearGradient>
 
-        {profile?.phone_number && profile?.phone_visible ? (
-          <View style={styles.phoneRow}>
-            <Ionicons name="call-outline" size={14} color="#6C63FF" />
-            <Text style={styles.phoneText}>{profile.phone_number}</Text>
+        {error ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>Профиль загружен не полностью: {error}</Text>
           </View>
         ) : null}
-      </View>
 
-      {/* Меню */}
-      <View style={styles.menuContainer}>
-        {menuItems.map((item) => (
-          <TouchableOpacity
-            key={item.screen}
-            style={styles.menuItem}
-            onPress={() => navigation.navigate(item.screen)}
-            activeOpacity={0.7}
-          >
-            <View style={[styles.menuIcon, { backgroundColor: item.color + '22' }]}>
-              <Ionicons name={item.icon} size={20} color={item.color} />
+        {/* Быстрые плитки */}
+        <View style={styles.tiles}>
+          {TILES.map((t) => (
+            <TouchableOpacity
+              key={t.screen}
+              style={styles.tile}
+              activeOpacity={0.75}
+              onPress={() => navigation.navigate(t.screen)}
+            >
+              <View style={[styles.tileIcon, { backgroundColor: t.color + '22' }]}>
+                <Ionicons name={t.icon} size={22} color={t.color} />
+              </View>
+              <Text style={styles.tileLabel} numberOfLines={1}>{t.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Меню */}
+        {SECTIONS.map((section) => (
+          <View key={section.title} style={styles.section}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <View style={styles.card}>
+              {section.items.map((item, i) => (
+                <TouchableOpacity
+                  key={item.screen}
+                  style={[styles.menuRow, i < section.items.length - 1 && styles.menuRowBorder]}
+                  activeOpacity={0.7}
+                  onPress={() => navigation.navigate(item.screen)}
+                >
+                  <View style={[styles.menuIcon, { backgroundColor: item.color + '22' }]}>
+                    <Ionicons name={item.icon} size={20} color={item.color} />
+                  </View>
+                  <View style={styles.menuInfo}>
+                    <Text style={styles.menuLabel}>{item.label}</Text>
+                    <Text style={styles.menuSub}>{item.sub}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#3A3A55" />
+                </TouchableOpacity>
+              ))}
             </View>
-            <View style={styles.menuInfo}>
-              <Text style={styles.menuLabel}>{item.label}</Text>
-              <Text style={styles.menuSub}>{item.sub}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#333" />
-          </TouchableOpacity>
+          </View>
         ))}
-      </View>
 
-      {/* Выйти */}
-      <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-        <Ionicons name="log-out-outline" size={20} color="#FF4444" />
-        <Text style={styles.logoutText}>Выйти из аккаунта</Text>
-      </TouchableOpacity>
+        {/* Выход */}
+        <TouchableOpacity style={styles.logout} onPress={handleLogout} activeOpacity={0.8}>
+          <Ionicons name="log-out-outline" size={20} color="#FF4444" />
+          <Text style={styles.logoutText}>Выйти из аккаунта</Text>
+        </TouchableOpacity>
+        {email ? <Text style={styles.emailText}>{email}</Text> : null}
 
-      <View style={{ height: 40 }} />
-    </ScrollView>
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#07070F' },
-  loadingContainer: {
+  loading: {
     flex: 1, backgroundColor: '#07070F',
     alignItems: 'center', justifyContent: 'center',
   },
-  header: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', padding: 20, paddingTop: 55,
+  hero: { alignItems: 'center', paddingHorizontal: 20, paddingBottom: 22 },
+  heroTop: {
+    width: '100%', flexDirection: 'row',
+    alignItems: 'center', justifyContent: 'space-between', marginBottom: 14,
   },
-  headerTitle: { fontSize: 26, fontWeight: 'bold', color: '#fff' },
-  editBtn: {
-    width: 44, height: 44, borderRadius: 22,
-    backgroundColor: '#1A1A2E', alignItems: 'center',
-    justifyContent: 'center', borderWidth: 1, borderColor: '#2A2A3E',
-  },
-  profileCard: {
-    alignItems: 'center', marginHorizontal: 16,
-    backgroundColor: '#111120', borderRadius: 24,
-    padding: 24, marginBottom: 16,
-    borderWidth: 1, borderColor: '#1A1A2E',
-    position: 'relative',
-  },
-  settingsQuickBtn: {
-    position: 'absolute', top: 16, right: 16,
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: '#1A1A2E', alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarContainer: { position: 'relative', marginBottom: 16 },
-  avatar: {
-    width: 90, height: 90, borderRadius: 45,
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#6C63FF', shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6, shadowRadius: 20, elevation: 20,
-  },
-  avatarImage: {
-    width: 90, height: 90, borderRadius: 45,
-    shadowColor: '#6C63FF', shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6, shadowRadius: 20, elevation: 20,
-  },
-  avatarEmoji: { fontSize: 44 },
-  onlineBadge: {
-    position: 'absolute', bottom: 4, right: 4,
-    width: 18, height: 18, borderRadius: 9,
-    backgroundColor: '#4CAF50', borderWidth: 2, borderColor: '#111120',
-  },
-  name: { fontSize: 22, fontWeight: 'bold', color: '#fff', marginBottom: 4 },
-  username: { fontSize: 14, color: '#6C63FF', marginBottom: 10 },
-  addLink: {
-    fontSize: 14, color: '#6C63FF',
-    marginBottom: 8, fontWeight: '600',
-  },
-  bio: {
-    fontSize: 14, color: '#888', textAlign: 'center',
-    maxWidth: 280, lineHeight: 20, marginBottom: 8,
-  },
-  phoneRow: {
-    flexDirection: 'row', alignItems: 'center',
-    gap: 6, marginTop: 4,
-  },
-  phoneText: { color: '#6C63FF', fontSize: 13 },
-  menuContainer: { marginHorizontal: 16, marginBottom: 16 },
-  menuItem: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#111120', borderRadius: 16,
-    padding: 14, marginBottom: 8,
-    borderWidth: 1, borderColor: '#1A1A2E',
-  },
-  menuIcon: {
+  heroTitle: { fontSize: 26, fontWeight: '800', color: '#fff' },
+  heroBtn: {
     width: 42, height: 42, borderRadius: 21,
-    alignItems: 'center', justifyContent: 'center', marginRight: 14,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  avatarWrap: {
+    marginBottom: 14,
+    shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.7, shadowRadius: 22,
+    elevation: 16,
+  },
+  avatar: {
+    width: 112, height: 112, borderRadius: 56,
+    borderWidth: 3, borderColor: 'rgba(255,255,255,0.9)',
+  },
+  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
+  avatarEmoji: { fontSize: 54 },
+  cameraBadge: {
+    position: 'absolute', right: 2, bottom: 2,
+    width: 34, height: 34, borderRadius: 17,
+    backgroundColor: '#6C63FF', alignItems: 'center', justifyContent: 'center',
+    borderWidth: 3, borderColor: '#07070F',
+  },
+  name: { fontSize: 26, fontWeight: '800', color: '#fff', marginBottom: 4, maxWidth: '90%' },
+  username: { fontSize: 15, color: '#D0CCFF', fontWeight: '600', marginBottom: 8 },
+  addLink: { fontSize: 14, color: '#C9C5FF', fontWeight: '600', marginBottom: 8 },
+  bio: {
+    fontSize: 14, color: '#E8E8F5', textAlign: 'center',
+    lineHeight: 20, maxWidth: 300, marginBottom: 8,
+  },
+  phoneRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  phoneText: { color: '#D0CCFF', fontSize: 13 },
+  heroActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  primaryAction: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#6C63FF', borderRadius: 16,
+    paddingHorizontal: 22, paddingVertical: 12,
+  },
+  secondaryAction: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 16,
+    paddingHorizontal: 22, paddingVertical: 12,
+  },
+  primaryActionText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  errorBox: {
+    marginHorizontal: 16, marginTop: 8, padding: 12, borderRadius: 12,
+    backgroundColor: '#1A0A0A', borderWidth: 1, borderColor: '#3A1A1A',
+  },
+  errorText: { color: '#FF8A8A', fontSize: 12 },
+  tiles: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginTop: 14 },
+  tile: {
+    flex: 1, alignItems: 'center', gap: 8, paddingVertical: 14,
+    backgroundColor: '#111120', borderRadius: 18,
+    borderWidth: 1, borderColor: '#1A1A2E',
+  },
+  tileIcon: {
+    width: 46, height: 46, borderRadius: 23,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  tileLabel: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  section: { marginTop: 22, paddingHorizontal: 16 },
+  sectionTitle: {
+    color: '#666', fontSize: 12, fontWeight: '700',
+    textTransform: 'uppercase', marginBottom: 8, marginLeft: 4,
+  },
+  card: {
+    backgroundColor: '#111120', borderRadius: 20,
+    borderWidth: 1, borderColor: '#1A1A2E', overflow: 'hidden',
+  },
+  menuRow: { flexDirection: 'row', alignItems: 'center', padding: 14, gap: 14 },
+  menuRowBorder: { borderBottomWidth: 1, borderBottomColor: '#1A1A2E' },
+  menuIcon: {
+    width: 40, height: 40, borderRadius: 20,
+    alignItems: 'center', justifyContent: 'center',
   },
   menuInfo: { flex: 1 },
-  menuLabel: { fontSize: 15, fontWeight: '600', color: '#fff', marginBottom: 2 },
-  menuSub: { fontSize: 12, color: '#555' },
-  logoutBtn: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8,
-    marginHorizontal: 16, padding: 16,
-    backgroundColor: '#1A0A0A', borderRadius: 16,
+  menuLabel: { color: '#fff', fontSize: 15, fontWeight: '600', marginBottom: 2 },
+  menuSub: { color: '#666', fontSize: 12 },
+  logout: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 8, marginHorizontal: 16, marginTop: 24, padding: 16,
+    backgroundColor: '#1A0A0A', borderRadius: 18,
     borderWidth: 1, borderColor: '#3A1A1A',
   },
-  logoutText: { color: '#FF4444', fontSize: 16, fontWeight: '600' },
+  logoutText: { color: '#FF4444', fontSize: 16, fontWeight: '700' },
+  emailText: { color: '#444', fontSize: 12, textAlign: 'center', marginTop: 12 },
 });

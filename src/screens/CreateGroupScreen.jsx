@@ -1,111 +1,170 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity,
-  TextInput, FlatList, ActivityIndicator, Alert
+  View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList,
+  ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform
 } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 
-const GROUP_AVATARS = ['👥', '🎮', '💼', '🎵', '🏀', '✈️', '🍕', '📚', '💪', '🎯'];
+const GROUP_AVATARS = ['👥', '🎮', '💼', '🎵', '🏀', '✈️', '🍕', '📚', '💪', '🎯', '🎬', '🌍'];
+const PALETTE = ['#6C63FF', '#FF6B6B', '#00D2D3', '#FF9F43', '#4CAF50', '#A29BFE', '#FFC107'];
+const MAX_MEMBERS = 49;
+
+const nameOf = (u) => u.full_name || (u.custom_username ? `@${u.custom_username}` : 'Пользователь');
+
+const colorFor = (u) => {
+  if (u.avatar_color) return u.avatar_color;
+  let h = 0;
+  for (let i = 0; i < u.id.length; i++) h = (h * 31 + u.id.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+};
+
+function Avatar({ user, size = 46 }) {
+  const style = { width: size, height: size, borderRadius: size / 2 };
+  if (user.avatar_url) {
+    return <Image source={{ uri: user.avatar_url }} style={style} contentFit="cover" />;
+  }
+  return (
+    <View style={[style, styles.avatarFallback, { backgroundColor: colorFor(user) }]}>
+      <Text style={[styles.avatarLetter, { fontSize: size * 0.42 }]}>
+        {nameOf(user).replace('@', '')[0]?.toUpperCase() || '?'}
+      </Text>
+    </View>
+  );
+}
 
 export default function CreateGroupScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
+
   const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [selected, setSelected] = useState([]);
+  const [search, setSearch] = useState('');
+  const [step, setStep] = useState(1);
   const [groupName, setGroupName] = useState('');
   const [groupAvatar, setGroupAvatar] = useState('👥');
-  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [step, setStep] = useState(1);
 
   useEffect(() => {
-    fetchUsers();
+    loadUsers();
   }, []);
 
-  const fetchUsers = async () => {
+  const loadUsers = async () => {
+    setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
-    const { data } = await supabase
-      .from('profiles').select('*').neq('id', user.id);
-    if (data) setUsers(data);
+    if (!user) return;
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, full_name, custom_username, avatar_url, avatar_color')
+      .neq('id', user.id)
+      .eq('is_test_account', false)
+      .order('full_name', { ascending: true })
+      .limit(300);
+
+    if (error) {
+      setLoadError(error.message || 'Не удалось загрузить людей');
+    } else {
+      setLoadError(null);
+      setUsers(data || []);
+    }
     setLoading(false);
   };
 
-  const toggleUser = (user) => {
-    if (selected.find(s => s.id === user.id)) {
-      setSelected(selected.filter(s => s.id !== user.id));
+  const selectedIds = useMemo(() => new Set(selected.map((s) => s.id)), [selected]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return users;
+    return users.filter((u) =>
+      (u.full_name || '').toLowerCase().includes(q) ||
+      (u.custom_username || '').toLowerCase().includes(q)
+    );
+  }, [users, search]);
+
+  const toggleUser = (u) => {
+    if (selectedIds.has(u.id)) {
+      setSelected((prev) => prev.filter((s) => s.id !== u.id));
     } else {
-      setSelected([...selected, user]);
+      if (selected.length >= MAX_MEMBERS) {
+        Alert.alert('Предел группы', `В группе может быть не больше ${MAX_MEMBERS + 1} человек`);
+        return;
+      }
+      setSelected((prev) => [...prev, u]);
     }
   };
 
   const createGroup = async () => {
-    if (!groupName.trim()) {
-      Alert.alert('Ошибка', 'Введи название группы');
+    const title = groupName.trim();
+    if (title.length < 2) {
+      Alert.alert('Название', 'Введи название группы (минимум 2 символа)');
       return;
     }
     if (selected.length < 1) {
-      Alert.alert('Ошибка', 'Выбери хотя бы одного участника');
+      Alert.alert('Участники', 'Выбери хотя бы одного участника');
       return;
     }
 
     setCreating(true);
-    const { data: { user } } = await supabase.auth.getUser();
+    try {
+      // Создатель попадает в группу автоматически как администратор
+      const { data: chat, error } = await supabase
+        .from('chats')
+        .insert({ is_group: true, group_name: title, group_avatar: groupAvatar })
+        .select()
+        .single();
+      if (error || !chat) throw error || new Error('Группа не создалась');
 
-    const { data: newChat, error } = await supabase
-      .from('chats')
-      .insert({
-        is_group: true,
-        group_name: groupName.trim(),
-        group_avatar: groupAvatar,
-        created_by: user.id,
-      })
-      .select()
-      .single();
+      const { error: memberError } = await supabase
+        .from('chat_members')
+        .insert(selected.map((s) => ({ chat_id: chat.id, user_id: s.id })));
 
-    if (error) {
-      Alert.alert('Ошибка', error.message);
+      if (memberError) {
+        // Не оставляем пустую группу
+        await supabase.from('chats').delete().eq('id', chat.id);
+        throw memberError;
+      }
+
+      navigation.replace('Chat', {
+        chatId: chat.id,
+        userName: title,
+        isGroup: true,
+        groupAvatar,
+      });
+    } catch (e) {
+      Alert.alert(
+        'Не удалось создать группу',
+        e?.message || 'Проверь интернет и попробуй ещё раз'
+      );
+    } finally {
       setCreating(false);
-      return;
     }
-
-    // Добавляем всех участников включая себя
-    const members = [
-      { chat_id: newChat.id, user_id: user.id },
-      ...selected.map(s => ({ chat_id: newChat.id, user_id: s.id }))
-    ];
-
-    await supabase.from('chat_members').insert(members);
-
-    setCreating(false);
-    navigation.replace('Chat', {
-      chatId: newChat.id,
-      userName: groupName.trim(),
-      isGroup: true,
-      groupAvatar,
-    });
   };
 
-  const COLORS = ['#6C63FF', '#FF6B6B', '#00D2D3', '#FF9F43', '#4CAF50'];
-  const getColor = (index) => COLORS[index % COLORS.length];
+  const goBack = () => {
+    if (step === 2) setStep(1);
+    else navigation.goBack();
+  };
 
-  const renderUser = ({ item, index }) => {
-    const isSelected = selected.find(s => s.id === item.id);
+  const renderUser = ({ item }) => {
+    const isSelected = selectedIds.has(item.id);
     return (
       <TouchableOpacity
-        style={[styles.userItem, isSelected && styles.userItemSelected]}
+        style={[styles.userRow, isSelected && styles.userRowSelected]}
         onPress={() => toggleUser(item)}
+        activeOpacity={0.7}
       >
-        <View style={[styles.avatar, { backgroundColor: getColor(index) }]}>
-          <Text style={styles.avatarText}>
-            {(item.full_name || item.username || '?')[0].toUpperCase()}
-          </Text>
-        </View>
+        <Avatar user={item} />
         <View style={styles.userInfo}>
-          <Text style={styles.userName}>
-            {item.full_name || item.username || 'Пользователь'}
-          </Text>
-          <Text style={styles.userSub}>● Онлайн</Text>
+          <Text style={styles.userName} numberOfLines={1}>{nameOf(item)}</Text>
+          {item.custom_username && item.full_name ? (
+            <Text style={styles.userSub}>@{item.custom_username}</Text>
+          ) : null}
         </View>
-        <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
+        <View style={[styles.checkbox, isSelected && styles.checkboxOn]}>
           {isSelected && <Ionicons name="checkmark" size={16} color="#fff" />}
         </View>
       </TouchableOpacity>
@@ -113,264 +172,300 @@ export default function CreateGroupScreen({ navigation }) {
   };
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <TouchableOpacity style={styles.backBtn} onPress={goBack}>
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>
-          {step === 1 ? 'Выбери участников' : 'Настрой группу'}
-        </Text>
-        {step === 1 && selected.length > 0 && (
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>
+            {step === 1 ? 'Участники' : 'Новая группа'}
+          </Text>
+          <Text style={styles.headerSub}>
+            {step === 1
+              ? `Выбрано: ${selected.length}`
+              : `${selected.length + 1} участников с тобой`}
+          </Text>
+        </View>
+        {step === 1 && (
           <TouchableOpacity
-            style={styles.nextBtn}
+            style={[styles.nextBtn, selected.length === 0 && { opacity: 0.35 }]}
             onPress={() => setStep(2)}
+            disabled={selected.length === 0}
           >
-            <Text style={styles.nextBtnText}>Далее →</Text>
+            <Text style={styles.nextText}>Далее</Text>
+            <Ionicons name="arrow-forward" size={16} color="#fff" />
           </TouchableOpacity>
         )}
       </View>
 
       {step === 1 ? (
         <>
+          {/* Поиск */}
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={16} color="#666" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Поиск по имени или @username"
+              placeholderTextColor="#666"
+              value={search}
+              onChangeText={setSearch}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {search.length > 0 && (
+              <TouchableOpacity onPress={() => setSearch('')}>
+                <Ionicons name="close-circle" size={16} color="#666" />
+              </TouchableOpacity>
+            )}
+          </View>
+
           {/* Выбранные */}
           {selected.length > 0 && (
-            <View style={styles.selectedContainer}>
-              <Text style={styles.selectedTitle}>
-                Выбрано: {selected.length}
-              </Text>
-              <View style={styles.selectedList}>
-                {selected.map((u, i) => (
+            <View style={styles.chipsWrap}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {selected.map((u) => (
                   <TouchableOpacity
                     key={u.id}
-                    style={styles.selectedChip}
+                    style={styles.chip}
                     onPress={() => toggleUser(u)}
                   >
-                    <Text style={styles.selectedChipText}>
-                      {(u.full_name || u.username || '?')[0].toUpperCase()}
-                    </Text>
-                    <View style={styles.removeChip}>
+                    <Avatar user={u} size={44} />
+                    <View style={styles.chipRemove}>
                       <Ionicons name="close" size={10} color="#fff" />
                     </View>
+                    <Text style={styles.chipName} numberOfLines={1}>
+                      {nameOf(u).replace('@', '').split(' ')[0]}
+                    </Text>
                   </TouchableOpacity>
                 ))}
-              </View>
+              </ScrollView>
             </View>
           )}
 
-          {/* Список пользователей */}
           {loading ? (
-            <View style={styles.loadingContainer}>
+            <View style={styles.center}>
               <ActivityIndicator size="large" color="#6C63FF" />
+            </View>
+          ) : loadError ? (
+            <View style={styles.center}>
+              <Text style={styles.errorTitle}>Не удалось загрузить людей</Text>
+              <Text style={styles.errorText}>{loadError}</Text>
+              <TouchableOpacity style={styles.retryBtn} onPress={loadUsers}>
+                <Text style={styles.retryText}>Повторить</Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <FlatList
-              data={users}
+              data={filtered}
               renderItem={renderUser}
-              keyExtractor={item => item.id}
+              keyExtractor={(u) => u.id}
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.list}
+              ListEmptyComponent={
+                <View style={styles.center}>
+                  <Text style={styles.emptyEmoji}>🔍</Text>
+                  <Text style={styles.emptyText}>
+                    {search ? 'Никого не найдено' : 'Пока некого добавить'}
+                  </Text>
+                </View>
+              }
             />
           )}
         </>
       ) : (
-        /* Шаг 2 — настройка группы */
-        <View style={styles.setupContainer}>
-          {/* Превью группы */}
-          <View style={styles.groupPreview}>
-            <View style={styles.groupAvatarBig}>
-              <Text style={styles.groupAvatarBigText}>{groupAvatar}</Text>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.setup}
+        >
+          <View style={styles.preview}>
+            <View style={styles.previewAvatar}>
+              <Text style={styles.previewEmoji}>{groupAvatar}</Text>
             </View>
-            <Text style={styles.groupPreviewName}>
-              {groupName || 'Название группы'}
+            <Text style={styles.previewName} numberOfLines={1}>
+              {groupName.trim() || 'Название группы'}
             </Text>
-            <Text style={styles.groupPreviewMembers}>
+            <Text style={styles.previewSub}>
               {selected.length + 1} участников
             </Text>
           </View>
 
-          {/* Название */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Название группы</Text>
-            <View style={styles.inputWrapper}>
-              <Ionicons name="people-outline" size={18} color="#555" />
-              <TextInput
-                style={styles.input}
-                placeholder="Введи название..."
-                placeholderTextColor="#555"
-                value={groupName}
-                onChangeText={setGroupName}
-                maxLength={50}
-              />
-            </View>
+          <Text style={styles.label}>Название</Text>
+          <View style={styles.inputBox}>
+            <Ionicons name="people-outline" size={18} color="#666" />
+            <TextInput
+              style={styles.input}
+              placeholder="Например: Друзья"
+              placeholderTextColor="#555"
+              value={groupName}
+              onChangeText={setGroupName}
+              maxLength={50}
+            />
           </View>
 
-          {/* Выбор аватара */}
-          <Text style={styles.inputLabel}>Аватар группы</Text>
+          <Text style={[styles.label, { marginTop: 18 }]}>Аватар группы</Text>
           <View style={styles.avatarGrid}>
-            {GROUP_AVATARS.map((emoji) => (
+            {GROUP_AVATARS.map((e) => (
               <TouchableOpacity
-                key={emoji}
-                style={[
-                  styles.avatarOption,
-                  groupAvatar === emoji && styles.avatarOptionSelected,
-                ]}
-                onPress={() => setGroupAvatar(emoji)}
+                key={e}
+                style={[styles.avatarOption, groupAvatar === e && styles.avatarOptionOn]}
+                onPress={() => setGroupAvatar(e)}
               >
-                <Text style={styles.avatarOptionText}>{emoji}</Text>
+                <Text style={styles.avatarOptionText}>{e}</Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          {/* Участники */}
-          <Text style={styles.inputLabel}>Участники</Text>
-          <View style={styles.membersList}>
-            {selected.map((u, i) => (
+          <Text style={[styles.label, { marginTop: 18 }]}>Участники</Text>
+          <View style={styles.membersWrap}>
+            {selected.map((u) => (
               <View key={u.id} style={styles.memberChip}>
-                <View style={[styles.memberAvatar, { backgroundColor: getColor(i) }]}>
-                  <Text style={styles.memberAvatarText}>
-                    {(u.full_name || u.username || '?')[0].toUpperCase()}
-                  </Text>
-                </View>
-                <Text style={styles.memberName}>
-                  {u.full_name || u.username}
-                </Text>
+                <Avatar user={u} size={26} />
+                <Text style={styles.memberName} numberOfLines={1}>{nameOf(u)}</Text>
               </View>
             ))}
           </View>
 
-          {/* Кнопка создать */}
           <TouchableOpacity
-            style={[styles.createBtn, creating && styles.createBtnLoading]}
+            style={[styles.createBtn, creating && { opacity: 0.7 }]}
             onPress={createGroup}
             disabled={creating}
           >
-            {creating ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <>
-                <Ionicons name="people" size={20} color="#fff" />
-                <Text style={styles.createBtnText}>Создать группу</Text>
-              </>
-            )}
+            {creating
+              ? <ActivityIndicator color="#fff" />
+              : (
+                <>
+                  <Ionicons name="people" size={20} color="#fff" />
+                  <Text style={styles.createText}>Создать группу</Text>
+                </>
+              )
+            }
           </TouchableOpacity>
-        </View>
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#07070F' },
   header: {
-    flexDirection: 'row', alignItems: 'center',
-    padding: 20, paddingTop: 55, gap: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 16, paddingBottom: 12,
     borderBottomWidth: 1, borderBottomColor: '#1A1A2E',
   },
   backBtn: {
     width: 38, height: 38, borderRadius: 19,
     backgroundColor: '#1A1A2E', alignItems: 'center', justifyContent: 'center',
   },
-  headerTitle: { flex: 1, fontSize: 18, fontWeight: 'bold', color: '#fff' },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: '#fff' },
+  headerSub: { fontSize: 12, color: '#6C63FF', marginTop: 1, fontWeight: '600' },
   nextBtn: {
-    backgroundColor: '#6C63FF', borderRadius: 12,
-    paddingHorizontal: 14, paddingVertical: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#6C63FF', borderRadius: 14,
+    paddingHorizontal: 14, paddingVertical: 9,
   },
-  nextBtnText: { color: '#fff', fontSize: 14, fontWeight: 'bold' },
-  selectedContainer: {
-    padding: 16, borderBottomWidth: 1, borderBottomColor: '#1A1A2E',
-  },
-  selectedTitle: { color: '#6C63FF', fontSize: 12, fontWeight: 'bold', marginBottom: 10 },
-  selectedList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  selectedChip: {
-    width: 44, height: 44, borderRadius: 22,
-    backgroundColor: '#6C63FF', alignItems: 'center',
-    justifyContent: 'center', position: 'relative',
-  },
-  selectedChipText: { fontSize: 18, fontWeight: 'bold', color: '#fff' },
-  removeChip: {
-    position: 'absolute', top: 0, right: 0,
-    width: 16, height: 16, borderRadius: 8,
-    backgroundColor: '#FF4444', alignItems: 'center', justifyContent: 'center',
-  },
-  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  list: { padding: 16 },
-  userItem: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#111120', borderRadius: 16,
-    padding: 14, marginBottom: 8,
+  nextText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+
+  searchBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#111120', borderRadius: 14,
+    marginHorizontal: 16, marginTop: 12, marginBottom: 8,
+    paddingHorizontal: 14, paddingVertical: 11,
     borderWidth: 1, borderColor: '#1A1A2E',
   },
-  userItemSelected: { borderColor: '#6C63FF', backgroundColor: '#1A1A2E' },
-  avatar: {
-    width: 48, height: 48, borderRadius: 24,
-    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+  searchInput: { flex: 1, color: '#fff', fontSize: 14 },
+
+  chipsWrap: {
+    paddingVertical: 8, paddingHorizontal: 12,
+    borderBottomWidth: 1, borderBottomColor: '#1A1A2E',
   },
-  avatarText: { fontSize: 20, fontWeight: 'bold', color: '#fff' },
+  chip: { alignItems: 'center', marginHorizontal: 4, width: 56 },
+  chipRemove: {
+    position: 'absolute', top: -2, right: 2,
+    width: 16, height: 16, borderRadius: 8, backgroundColor: '#FF4444',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  chipName: { color: '#aaa', fontSize: 10, marginTop: 4, maxWidth: 56 },
+
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
+  errorTitle: { color: '#FF6B6B', fontSize: 15, fontWeight: '700', marginBottom: 6 },
+  errorText: { color: '#aaa', fontSize: 12, textAlign: 'center', marginBottom: 12 },
+  retryBtn: {
+    backgroundColor: '#6C63FF', borderRadius: 12,
+    paddingHorizontal: 20, paddingVertical: 10,
+  },
+  retryText: { color: '#fff', fontWeight: '700' },
+  emptyEmoji: { fontSize: 44, marginBottom: 10 },
+  emptyText: { color: '#777', fontSize: 15 },
+
+  list: { padding: 16, paddingTop: 8 },
+  userRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: '#111120', borderRadius: 16, padding: 12, marginBottom: 8,
+    borderWidth: 1, borderColor: '#1A1A2E',
+  },
+  userRowSelected: { borderColor: '#6C63FF', backgroundColor: '#14142B' },
+  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
+  avatarLetter: { color: '#fff', fontWeight: '700' },
   userInfo: { flex: 1 },
   userName: { fontSize: 16, fontWeight: '600', color: '#fff' },
-  userSub: { fontSize: 12, color: '#4CAF50', marginTop: 2 },
+  userSub: { fontSize: 12, color: '#8F88FF', marginTop: 2 },
   checkbox: {
-    width: 26, height: 26, borderRadius: 13,
-    borderWidth: 2, borderColor: '#333',
+    width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: '#333',
     alignItems: 'center', justifyContent: 'center',
   },
-  checkboxSelected: { backgroundColor: '#6C63FF', borderColor: '#6C63FF' },
-  setupContainer: { flex: 1, padding: 16 },
-  groupPreview: { alignItems: 'center', paddingVertical: 24 },
-  groupAvatarBig: {
-    width: 90, height: 90, borderRadius: 45,
-    backgroundColor: '#1A1A2E', alignItems: 'center',
-    justifyContent: 'center', marginBottom: 12,
+  checkboxOn: { backgroundColor: '#6C63FF', borderColor: '#6C63FF' },
+
+  setup: { padding: 16 },
+  preview: { alignItems: 'center', paddingVertical: 20 },
+  previewAvatar: {
+    width: 92, height: 92, borderRadius: 46, backgroundColor: '#1A1A2E',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 12,
     borderWidth: 2, borderColor: '#6C63FF',
   },
-  groupAvatarBigText: { fontSize: 44 },
-  groupPreviewName: { fontSize: 20, fontWeight: 'bold', color: '#fff', marginBottom: 4 },
-  groupPreviewMembers: { fontSize: 13, color: '#555' },
-  inputGroup: { marginBottom: 16 },
-  inputLabel: { color: '#888', fontSize: 12, fontWeight: '600', marginBottom: 8 },
-  inputWrapper: {
-    flexDirection: 'row', alignItems: 'center',
+  previewEmoji: { fontSize: 44 },
+  previewName: { fontSize: 20, fontWeight: '800', color: '#fff', maxWidth: '90%' },
+  previewSub: { fontSize: 13, color: '#666', marginTop: 4 },
+  label: {
+    color: '#777', fontSize: 12, fontWeight: '700',
+    textTransform: 'uppercase', marginBottom: 8,
+  },
+  inputBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: '#111120', borderRadius: 14,
     paddingHorizontal: 14, paddingVertical: 14,
-    borderWidth: 1, borderColor: '#1A1A2E', gap: 10,
-  },
-  input: { flex: 1, color: '#fff', fontSize: 15 },
-  avatarGrid: {
-    flexDirection: 'row', flexWrap: 'wrap',
-    gap: 10, marginBottom: 16,
-  },
-  avatarOption: {
-    width: 54, height: 54, borderRadius: 27,
-    backgroundColor: '#111120', alignItems: 'center',
-    justifyContent: 'center', borderWidth: 2, borderColor: '#1A1A2E',
-  },
-  avatarOptionSelected: { borderColor: '#6C63FF', backgroundColor: '#1A1A2E' },
-  avatarOptionText: { fontSize: 26 },
-  membersList: {
-    flexDirection: 'row', flexWrap: 'wrap',
-    gap: 10, marginBottom: 24,
-  },
-  memberChip: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#111120', borderRadius: 12,
-    padding: 8, gap: 8,
     borderWidth: 1, borderColor: '#1A1A2E',
   },
-  memberAvatar: {
-    width: 28, height: 28, borderRadius: 14,
+  input: { flex: 1, color: '#fff', fontSize: 15 },
+  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  avatarOption: {
+    width: 52, height: 52, borderRadius: 26, backgroundColor: '#111120',
     alignItems: 'center', justifyContent: 'center',
+    borderWidth: 2, borderColor: '#1A1A2E',
   },
-  memberAvatarText: { fontSize: 12, fontWeight: 'bold', color: '#fff' },
-  memberName: { color: '#fff', fontSize: 13 },
+  avatarOptionOn: { borderColor: '#6C63FF', backgroundColor: '#1A1A3E' },
+  avatarOptionText: { fontSize: 25 },
+  membersWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  memberChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#111120', borderRadius: 20,
+    paddingLeft: 5, paddingRight: 12, paddingVertical: 5,
+    borderWidth: 1, borderColor: '#1A1A2E', maxWidth: '100%',
+  },
+  memberName: { color: '#fff', fontSize: 13, maxWidth: 140 },
   createBtn: {
-    backgroundColor: '#6C63FF', borderRadius: 16,
-    padding: 16, flexDirection: 'row',
-    alignItems: 'center', justifyContent: 'center', gap: 10,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+    backgroundColor: '#6C63FF', borderRadius: 16, padding: 16, marginTop: 26,
     shadowColor: '#6C63FF', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4, shadowRadius: 10, elevation: 10,
   },
-  createBtnLoading: { opacity: 0.7 },
-  createBtnText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
+  createText: { color: '#fff', fontSize: 16, fontWeight: '800' },
 });
