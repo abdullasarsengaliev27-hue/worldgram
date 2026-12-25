@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { startPresence, stopPresence } from '../lib/presence';
+import { updateMyProfile } from '../lib/profile';
 
 function SwitchRow({ icon, color, title, sub, value, onChange, last }) {
   return (
@@ -77,14 +78,11 @@ export default function SettingsScreen({ navigation }) {
 
   // Тумблеры сохраняются сразу. Если база отказала, возвращаем как было.
   const updateField = async (field, value) => {
-    const uid = userIdRef.current;
-    if (!uid) return false;
+    if (!userIdRef.current) return false;
     const previous = profile[field];
     setProfile((p) => ({ ...p, [field]: value }));
 
-    const { error } = await supabase
-      .from('profiles')
-      .upsert({ id: uid, [field]: value }, { onConflict: 'id' });
+    const { error } = await updateMyProfile({ [field]: value });
 
     if (error) {
       setProfile((p) => ({ ...p, [field]: previous }));
@@ -181,7 +179,7 @@ export default function SettingsScreen({ navigation }) {
           <SwitchRow
             icon="call" color="#6C63FF"
             title="Показывать номер телефона"
-            sub="Виден в твоём профиле другим людям"
+            sub="Виден только людям, с которыми у тебя есть чат"
             value={profile.phone_visible === true}
             onChange={(v) => updateField('phone_visible', v)}
           />

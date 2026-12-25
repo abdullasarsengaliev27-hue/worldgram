@@ -77,7 +77,7 @@ export default function AchievementsScreen({ navigation }) {
 
       const [
         messages, chats, groupsCreated, stories, contacts, reactions,
-        channelsJoined, posts, comments, logsRes, profileRes,
+        channelsJoined, posts, comments, logsRes, profileRes, phoneRes,
       ] = await Promise.all([
         countRows('messages', { sender_id: uid }),
         countRows('chat_members', { user_id: uid }),
@@ -94,9 +94,14 @@ export default function AchievementsScreen({ navigation }) {
           .limit(1000),
         supabase
           .from('profiles')
-          .select('avatar_url, bio, custom_username, phone_number')
+          .select('avatar_url, bio, custom_username')
           .eq('id', uid)
-          .single(),
+          .maybeSingle(),
+        supabase
+          .from('profile_private')
+          .select('phone_number')
+          .eq('user_id', uid)
+          .maybeSingle(),
       ]);
 
       const logs = logsRes.data || [];
@@ -111,7 +116,7 @@ export default function AchievementsScreen({ navigation }) {
       const hasAvatar = profile.avatar_url ? 1 : 0;
       const hasBio = profile.bio?.trim() ? 1 : 0;
       const hasUsername = profile.custom_username?.trim() ? 1 : 0;
-      const hasPhone = profile.phone_number?.trim() ? 1 : 0;
+      const hasPhone = phoneRes.data?.phone_number?.trim() ? 1 : 0;
 
       const accountDays = Math.floor(
         (Date.now() - new Date(user.created_at).getTime()) / 86400000

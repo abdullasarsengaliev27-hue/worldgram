@@ -1,41 +1,36 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  ScrollView, ActivityIndicator, Image, Alert
+  ScrollView, ActivityIndicator, Alert
 } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
-import { formatLastSeen } from '../lib/presence';
+import { formatLastSeen, useOnlineIds } from '../lib/presence';
 import { getOrCreatePrivateChat } from '../lib/chats';
-
-const isUserOnline = (p) => {
-  if (!p || p.online_visible === false || !p.is_online || !p.last_seen) return false;
-  return Date.now() - new Date(p.last_seen).getTime() < 70000;
-};
 
 export default function UserProfileScreen({ route, navigation }) {
   const { userId } = route.params;
+  const insets = useSafeAreaInsets();
+  const onlineIds = useOnlineIds();
+
   const [profile, setProfile] = useState(null);
+  const [phone, setPhone] = useState(null);
   const [stories, setStories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [myId, setMyId] = useState(null);
   const [isBlocked, setIsBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [, setTick] = useState(0);
 
   const isMe = myId === userId;
-
-  // Раз в 30 секунд обновляем статус "в сети"
-  useEffect(() => {
-    const i = setInterval(() => setTick(t => t + 1), 30000);
-    return () => clearInterval(i);
-  }, []);
 
   useEffect(() => {
     init();
   }, [userId]);
 
   const init = async () => {
+    setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       setMyId(user.id);
@@ -48,6 +43,7 @@ export default function UserProfileScreen({ route, navigation }) {
       setIsBlocked(!!blockRow);
     }
     await fetchProfile(user?.id);
+    setLoading(false);
   };
 
   const fetchProfile = async (currentUserId) => {
@@ -55,25 +51,25 @@ export default function UserProfileScreen({ route, navigation }) {
       .from('profiles')
       .select('*')
       .eq('id', userId)
-      .single();
-    if (data) {
-      setProfile(data);
-      // Истории показываем, только если человек их не скрыл (свои — всегда)
-      if (data.stories_visible !== false || data.id === currentUserId) {
-        fetchStories();
-      }
-    }
-    setLoading(false);
-  };
+      .maybeSingle();
 
-  const fetchStories = async () => {
-    const { data } = await supabase
-      .from('stories')
-      .select('*')
-      .eq('user_id', userId)
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false });
-    if (data) setStories(data);
+    setProfile(data || null);
+    if (!data) return;
+
+    // Номер приходит только если человек разрешил и у вас есть общий чат
+    const { data: phoneValue, error: phoneErr } = await supabase
+      .rpc('get_visible_phone', { uid: userId });
+    setPhone(!phoneErr && phoneValue ? phoneValue : null);
+
+    if (data.stories_visible !== false || data.id === currentUserId) {
+      const { data: rows } = await supabase
+        .from('stories')
+        .select('*')
+        .eq('user_id', userId)
+        .gt('expires_at', new Date().toISOString())
+        .order('created_at', { ascending: false });
+      setStories(rows || []);
+    }
   };
 
   const displayName = profile?.full_name || profile?.custom_username || 'Пользователь';
@@ -126,8 +122,8 @@ export default function UserProfileScreen({ route, navigation }) {
               .eq('blocker_id', user.id)
               .eq('blocked_id', userId);
             setIsBlocked(false);
-          }
-        }
+          },
+        },
       ]);
       return;
     }
@@ -148,8 +144,8 @@ export default function UserProfileScreen({ route, navigation }) {
             setIsBlocked(true);
             Alert.alert('✅', 'Пользователь заблокирован');
           }
-        }
-      }
+        },
+      },
     ]);
   };
 
@@ -160,10 +156,10 @@ export default function UserProfileScreen({ route, navigation }) {
     });
   };
 
-  const getStatusText = () => {
+  const getStatus = () => {
     if (!profile || profile.online_visible === false) return null;
-    if (isUserOnline(profile)) return { text: 'Онлайн', online: true };
-    if (profile.last_seen_visibility === 'nobody') {
+    if (onlineIds.has(userId)) return { text: 'Онлайн', online: true };
+    if (profile.last_seen_visibility === 'nobody' || !profile.last_seen) {
       return { text: 'Был(а) недавно', online: false };
     }
     const ls = formatLastSeen(profile.last_seen);
@@ -178,24 +174,45 @@ export default function UserProfileScreen({ route, navigation }) {
     );
   }
 
-  const avatarColor = profile?.avatar_color || '#6C63FF';
-  const avatarEmoji = profile?.avatar_emoji || '😊';
-  const status = getStatusText();
+  if (!profile) {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+            <Ionicons name="arrow-back" size={22} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Профиль</Text>
+        </View>
+        <View style={styles.notFound}>
+          <Text style={styles.notFoundEmoji}>🕵️</Text>
+          <Text style={styles.notFoundTitle}>Профиль не найден</Text>
+          <Text style={styles.notFoundSub}>Возможно, человек удалил аккаунт</Text>
+        </View>
+      </View>
+    );
+  }
+
+  const avatarColor = profile.avatar_color || '#6C63FF';
+  const avatarEmoji = profile.avatar_emoji || '😊';
+  const status = getStatus();
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Профиль</Text>
       </View>
 
-      {/* Аватар и имя */}
       <View style={styles.profileCard}>
-        {profile?.avatar_url ? (
-          <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
+        {profile.avatar_url ? (
+          <Image
+            source={{ uri: profile.avatar_url }}
+            style={styles.avatarImage}
+            contentFit="cover"
+            transition={150}
+          />
         ) : (
           <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
             <Text style={styles.avatarEmoji}>{avatarEmoji}</Text>
@@ -203,38 +220,35 @@ export default function UserProfileScreen({ route, navigation }) {
         )}
 
         <Text style={styles.name}>{displayName}</Text>
-        {profile?.custom_username ? (
+        {profile.custom_username ? (
           <Text style={styles.username}>@{profile.custom_username}</Text>
         ) : (
           <View style={{ height: 12 }} />
         )}
 
-        {profile?.bio ? (
-          <Text style={styles.bio}>{profile.bio}</Text>
-        ) : null}
+        {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
 
         {status && (
           <View style={styles.onlineRow}>
             <View style={[styles.onlineDot, {
-              backgroundColor: status.online ? '#4CAF50' : '#888'
+              backgroundColor: status.online ? '#4CAF50' : '#888',
             }]} />
             <Text style={[styles.onlineText, {
-              color: status.online ? '#4CAF50' : '#888'
+              color: status.online ? '#4CAF50' : '#888',
             }]}>
               {status.text}
             </Text>
           </View>
         )}
 
-        {profile?.phone_number && profile?.phone_visible && (
+        {phone ? (
           <View style={styles.phoneRow}>
             <Ionicons name="call-outline" size={16} color="#6C63FF" />
-            <Text style={styles.phoneText}>{profile.phone_number}</Text>
+            <Text style={styles.phoneText}>{phone}</Text>
           </View>
-        )}
+        ) : null}
       </View>
 
-      {/* Кнопки действий */}
       {!isMe && (
         <View style={styles.actionsRow}>
           <TouchableOpacity style={styles.actionBtn} onPress={openChat} disabled={busy}>
@@ -257,7 +271,6 @@ export default function UserProfileScreen({ route, navigation }) {
         </View>
       )}
 
-      {/* Блокировка и жалоба */}
       {!isMe && (
         <>
           <TouchableOpacity
@@ -281,7 +294,6 @@ export default function UserProfileScreen({ route, navigation }) {
         </>
       )}
 
-      {/* Истории */}
       {stories.length > 0 && (
         <View style={styles.storiesSection}>
           <Text style={styles.sectionTitle}>📊 Истории</Text>
@@ -315,7 +327,7 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row', alignItems: 'center',
-    padding: 20, paddingTop: 55, gap: 12,
+    paddingHorizontal: 20, paddingBottom: 14, gap: 12,
     borderBottomWidth: 1, borderBottomColor: '#1A1A2E',
   },
   backBtn: {
@@ -323,6 +335,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A1A2E', alignItems: 'center', justifyContent: 'center',
   },
   headerTitle: { fontSize: 20, fontWeight: 'bold', color: '#fff' },
+  notFound: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
+  notFoundEmoji: { fontSize: 56, marginBottom: 12 },
+  notFoundTitle: { fontSize: 18, fontWeight: '800', color: '#fff', marginBottom: 6 },
+  notFoundSub: { fontSize: 13, color: '#666', textAlign: 'center' },
   profileCard: {
     alignItems: 'center', padding: 30,
     borderBottomWidth: 1, borderBottomColor: '#1A1A2E',
@@ -335,73 +351,50 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5, shadowRadius: 20, elevation: 20,
   },
   avatarEmoji: { fontSize: 50 },
-  avatarImage: {
-    width: 100, height: 100, borderRadius: 50,
-    marginBottom: 16,
-  },
+  avatarImage: { width: 100, height: 100, borderRadius: 50, marginBottom: 16 },
   name: { fontSize: 24, fontWeight: 'bold', color: '#fff', marginBottom: 4 },
   username: { fontSize: 14, color: '#6C63FF', marginBottom: 12 },
   bio: {
     fontSize: 14, color: '#888', textAlign: 'center',
     maxWidth: 280, lineHeight: 20, marginBottom: 12,
   },
-  onlineRow: {
-    flexDirection: 'row', alignItems: 'center',
-    gap: 6, marginBottom: 8,
-  },
+  onlineRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
   onlineDot: { width: 8, height: 8, borderRadius: 4 },
   onlineText: { fontSize: 13 },
-  phoneRow: {
-    flexDirection: 'row', alignItems: 'center',
-    gap: 6, marginTop: 4,
-  },
+  phoneRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   phoneText: { color: '#6C63FF', fontSize: 14 },
-  actionsRow: {
-    flexDirection: 'row', padding: 16, gap: 10,
-  },
+  actionsRow: { flexDirection: 'row', padding: 16, gap: 10 },
   actionBtn: {
-    flex: 1, backgroundColor: '#6C63FF',
-    borderRadius: 16, padding: 14,
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8,
+    flex: 1, backgroundColor: '#6C63FF', borderRadius: 16, padding: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
   actionBtnSecondary: {
-    backgroundColor: '#111120',
-    borderWidth: 1, borderColor: '#6C63FF',
+    backgroundColor: '#111120', borderWidth: 1, borderColor: '#6C63FF',
   },
   actionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
   blockBtn: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8,
-    marginHorizontal: 16, padding: 14,
-    backgroundColor: '#1A0A0A', borderRadius: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    marginHorizontal: 16, padding: 14, backgroundColor: '#1A0A0A', borderRadius: 14,
     borderWidth: 1, borderColor: '#3A1A1A', marginTop: 4,
   },
   blockBtnText: { color: '#FF4444', fontSize: 14, fontWeight: '600' },
   unblockBtn: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8,
-    marginHorizontal: 16, padding: 14,
-    backgroundColor: '#0A1A0A', borderRadius: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    marginHorizontal: 16, padding: 14, backgroundColor: '#0A1A0A', borderRadius: 14,
     borderWidth: 1, borderColor: '#1A3A1A', marginTop: 4,
   },
   unblockBtnText: { color: '#4CAF50', fontSize: 14, fontWeight: '600' },
   reportBtn: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8,
-    marginHorizontal: 16, padding: 14,
-    backgroundColor: '#1A1200', borderRadius: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    marginHorizontal: 16, padding: 14, backgroundColor: '#1A1200', borderRadius: 14,
     borderWidth: 1, borderColor: '#3A2A00', marginTop: 8,
   },
   reportBtnText: { color: '#FF9F43', fontSize: 14, fontWeight: '600' },
   storiesSection: { padding: 16, marginTop: 8 },
-  sectionTitle: {
-    fontSize: 16, fontWeight: 'bold', color: '#fff', marginBottom: 12,
-  },
+  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#fff', marginBottom: 12 },
   storyItem: {
     width: 120, height: 160, borderRadius: 16,
-    padding: 12, marginRight: 10,
-    justifyContent: 'space-between',
+    padding: 12, marginRight: 10, justifyContent: 'space-between',
   },
   storyEmoji: { fontSize: 32 },
   storyText: { color: '#fff', fontSize: 13, fontWeight: '600' },

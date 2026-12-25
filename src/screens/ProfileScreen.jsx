@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { setOffline, stopPresence } from '../lib/presence';
+import { unregisterPushToken } from '../lib/notifications';
 
 const withAlpha = (hex, alpha) => {
   if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -46,6 +47,7 @@ const SECTIONS = [
 export default function ProfileScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState(null);
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,17 +61,17 @@ export default function ProfileScreen({ navigation }) {
     }
     setEmail(user.email || '');
 
-    const { data, error: err } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
+    const [profileRes, privateRes] = await Promise.all([
+      supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+      supabase.from('profile_private').select('phone_number').eq('user_id', user.id).maybeSingle(),
+    ]);
 
-    setError(err ? (err.message || 'Не удалось загрузить профиль') : null);
+    setError(profileRes.error ? (profileRes.error.message || 'Не удалось загрузить профиль') : null);
+    setPhone(privateRes.data?.phone_number || '');
     setProfile({
-      ...(data || {}),
+      ...(profileRes.data || {}),
       id: user.id,
-      full_name: data?.full_name || user.user_metadata?.full_name || 'Пользователь',
+      full_name: profileRes.data?.full_name || user.user_metadata?.full_name || 'Пользователь',
     });
     setLoading(false);
   }, []);
@@ -102,6 +104,8 @@ export default function ProfileScreen({ navigation }) {
         text: 'Выйти', style: 'destructive',
         onPress: async () => {
           try {
+            // Пока мы ещё авторизованы: отключаем уведомления и ставим «не в сети»
+            await unregisterPushToken();
             const { data: { user } } = await supabase.auth.getUser();
             if (user) {
               stopPresence(user.id);
@@ -126,7 +130,6 @@ export default function ProfileScreen({ navigation }) {
 
   const color = profile?.avatar_color || '#6C63FF';
   const emoji = profile?.avatar_emoji || '😊';
-  const showPhone = !!profile?.phone_number && profile?.phone_visible;
 
   return (
     <View style={styles.container}>
@@ -192,10 +195,16 @@ export default function ProfileScreen({ navigation }) {
             </TouchableOpacity>
           )}
 
-          {showPhone ? (
+          {phone ? (
             <View style={styles.phoneRow}>
-              <Ionicons name="call-outline" size={14} color="#A29BFE" />
-              <Text style={styles.phoneText}>{profile.phone_number}</Text>
+              <Ionicons
+                name={profile?.phone_visible ? 'call-outline' : 'lock-closed-outline'}
+                size={14}
+                color="#A29BFE"
+              />
+              <Text style={styles.phoneText}>
+                {phone}{profile?.phone_visible ? '' : ' · скрыт'}
+              </Text>
             </View>
           ) : null}
 

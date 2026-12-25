@@ -9,6 +9,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import { updateMyProfile } from '../lib/profile';
 
 const EMOJIS = ['😊', '😎', '🤩', '🥳', '🦊', '🐼', '🦁', '🐯', '🚀', '🌟', '🔥', '🎧', '🎮', '🍀', '🌈', '💎'];
 const COLORS = ['#6C63FF', '#FF6B6B', '#00D2D3', '#FF9F43', '#4CAF50', '#FFC107', '#A29BFE', '#E94560'];
@@ -16,6 +17,14 @@ const COLORS = ['#6C63FF', '#FF6B6B', '#00D2D3', '#FF9F43', '#4CAF50', '#FFC107'
 const USERNAME_RE = /^[a-z][a-z0-9_]{2,23}$/;
 const normalizeUsername = (t) =>
   t.toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9_]/g, '').slice(0, 24);
+
+const phoneDigits = (t) => t.replace(/\D/g, '');
+const isPhoneValid = (t) => {
+  const v = t.trim();
+  if (!v) return true;
+  const d = phoneDigits(v).length;
+  return d >= 6 && d <= 15;
+};
 
 const fileNameFromUrl = (url) => {
   try {
@@ -56,14 +65,17 @@ export default function EditProfileScreen({ navigation }) {
       if (!user) return;
       setMyId(user.id);
 
-      const { data } = await supabase
-        .from('profiles').select('*').eq('id', user.id).maybeSingle();
+      const [profileRes, privateRes] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+        supabase.from('profile_private').select('phone_number').eq('user_id', user.id).maybeSingle(),
+      ]);
+      const data = profileRes.data;
 
       const snap = {
         fullName: data?.full_name || user.user_metadata?.full_name || '',
         username: data?.custom_username || '',
         bio: data?.bio || '',
-        phone: data?.phone_number || '',
+        phone: privateRes.data?.phone_number || '',
         avatarEmoji: data?.avatar_emoji || '😊',
         avatarColor: data?.avatar_color || '#6C63FF',
       };
@@ -157,9 +169,7 @@ export default function EditProfileScreen({ navigation }) {
       const { data: urlData } = supabase.storage.from('chat-media').getPublicUrl(fileName);
       const newUrl = urlData.publicUrl;
 
-      const { error: dbErr } = await supabase
-        .from('profiles')
-        .upsert({ id: myId, avatar_url: newUrl }, { onConflict: 'id' });
+      const { error: dbErr } = await updateMyProfile({ avatar_url: newUrl });
       if (dbErr) throw dbErr;
 
       const oldUrl = avatarUrl;
@@ -203,8 +213,7 @@ export default function EditProfileScreen({ navigation }) {
         text: 'Удалить', style: 'destructive',
         onPress: async () => {
           setUploading(true);
-          const { error } = await supabase
-            .from('profiles').update({ avatar_url: null }).eq('id', myId);
+          const { error } = await updateMyProfile({ avatar_url: null });
           setUploading(false);
           if (error) {
             Alert.alert('Ошибка', error.message);
@@ -231,26 +240,25 @@ export default function EditProfileScreen({ navigation }) {
   };
 
   // ───── Сохранение ─────
+  const phoneOk = isPhoneValid(phone);
+
   const canSave =
     loaded && dirty && !saving && !uploading &&
     fullName.trim().length >= 2 &&
+    phoneOk &&
     ['idle', 'same', 'ok'].includes(avail);
 
   const save = async () => {
     if (!canSave) return;
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .upsert({
-          id: myId,
-          full_name: fullName.trim(),
-          custom_username: username || null,
-          bio: bio.trim() || null,
-          phone_number: phone.trim() || null,
-          avatar_emoji: avatarEmoji,
-          avatar_color: avatarColor,
-        }, { onConflict: 'id' });
+      const { error } = await updateMyProfile({
+        full_name: fullName.trim(),
+        custom_username: username || null,
+        bio: bio.trim() || null,
+        avatar_emoji: avatarEmoji,
+        avatar_color: avatarColor,
+      });
 
       if (error) {
         if (error.code === '23505') {
@@ -262,14 +270,33 @@ export default function EditProfileScreen({ navigation }) {
         return;
       }
 
-      initialRef.current = {
+      const profileSnap = {
         fullName: fullName.trim(),
         username,
         bio: bio.trim(),
-        phone: phone.trim(),
         avatarEmoji,
         avatarColor,
       };
+
+      // Телефон хранится отдельно, в закрытой таблице
+      const { error: phoneError } = await supabase
+        .from('profile_private')
+        .upsert({
+          user_id: myId,
+          phone_number: phone.trim() || null,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id' });
+
+      if (phoneError) {
+        initialRef.current = { ...profileSnap, phone: initialRef.current?.phone || '' };
+        Alert.alert(
+          'Номер не сохранился',
+          `Профиль сохранён, но номер телефона нет: ${phoneError.message}`
+        );
+        return;
+      }
+
+      initialRef.current = { ...profileSnap, phone: phone.trim() };
       bypassRef.current = true;
       Alert.alert('Готово ✅', 'Профиль сохранён', [
         { text: 'OK', onPress: () => navigation.goBack() },
@@ -418,7 +445,7 @@ export default function EditProfileScreen({ navigation }) {
           <Text style={styles.counter}>{bio.length}/150</Text>
 
           <Text style={[styles.label, { marginTop: 8 }]}>Телефон</Text>
-          <View style={styles.inputBox}>
+          <View style={[styles.inputBox, !phoneOk && styles.inputBad]}>
             <Ionicons name="call-outline" size={18} color="#666" />
             <TextInput
               style={styles.input}
@@ -430,9 +457,16 @@ export default function EditProfileScreen({ navigation }) {
               maxLength={20}
             />
           </View>
-          <Text style={styles.hint}>
-            Показывать ли номер другим, решается в «Приватность и безопасность»
-          </Text>
+          {!phoneOk ? (
+            <Text style={[styles.hint, { color: '#FF9F43' }]}>
+              Проверь номер: от 6 до 15 цифр
+            </Text>
+          ) : (
+            <Text style={styles.hint}>
+              Номер хранится закрыто. Другим он виден, только если ты разрешишь в
+              «Приватность и безопасность»
+            </Text>
+          )}
         </View>
 
         {/* Аватар без фото */}
